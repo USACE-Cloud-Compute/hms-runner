@@ -13,20 +13,21 @@ public class ComputeSimulationAction {
     public void computeAction(){
         Optional<String> hmsFilePathResult = action.getAttributes().get("project_file");
         if(!hmsFilePathResult.isPresent()){
-            System.out.println("could not get string at attribute named project_file");
-            return;
+            throw new IllegalArgumentException("Missing project_file for compute_simulation");
         }
         Optional<String> simulationName =  action.getAttributes().get("simulation");
         if(!simulationName.isPresent()){
-            System.out.println("could not get string at attribute named simulation");
-            return;
+            throw new IllegalArgumentException("Missing simulation for compute_simulation");
         }
         String hmsFilePath = hmsFilePathResult.get();
         System.out.println("opening project " + hmsFilePath);
         Project project = Project.open(hmsFilePath);
-        System.out.println("preparing to run Simulation " + simulationName.get());
-        project.computeRun(simulationName.get());
-        System.out.println("Simulation run completed for " + hmsFilePath);
-        project.close();
+        try {
+            System.out.println("preparing to run Simulation " + simulationName.get());
+            project.computeRun(simulationName.get());
+            System.out.println("Simulation run completed for " + hmsFilePath);
+        } finally {
+            project.close();
+        }
     }
 }
