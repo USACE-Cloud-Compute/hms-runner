@@ -1,0 +1,90 @@
+name: HMS Runner checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: HMS ${{ matrix.hms }} filesystem and Muncie
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        hms: ["4.13", "4.14"]
+    env:
+      HMS: ${{ matrix.hms }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build builder and production images
+        shell: bash
+        run: |
+          # Keep these settings in sync with build-push-ghcr.yml.
+          case "$HMS" in
+            4.13) java=17 gradle=7.3.1 ubuntu=20.04 ;;
+            4.14) java=21 gradle=9.7.1 ubuntu=24.04 ;;
+            *) exit 1 ;;
+          esac
+          for target in builder prod; do
+            docker build --load --platform linux/amd64 -f Dockerfile.prod \
+              --target "$target" -t "hms-runner:pr-$HMS-$target" \
+              --build-arg HMS_VERSION="$HMS" \
+              --build-arg BUILDER_BASE_IMAGE="eclipse-temurin:$java-jdk" \
+              --build-arg GRADLE_VERSION="$gradle" \
+              --build-arg JAVA_COMPAT="$java" \
+              --build-arg RUNTIME_JAVA="$java" \
+              --build-arg RUNTIME_BASE_IMAGE="ubuntu:$ubuntu" \
+              --build-arg CC_SDK_VERSION=1.1.2 \
+              --build-arg CC_SDK_SHA256=a245a7cdc89c5512d865eaf0b85d3d056af1821ae6dda7c6b7610a22e3840cd0 \
+              .
+          done
+
+      - name: Run filesystem tests
+        shell: bash
+        run: |
+          docker run --rm -i "hms-runner:pr-$HMS-builder" sh -es <<'TESTS'
+          console=junit-platform-console-standalone
+          repo=https://repo.maven.apache.org/maven2/org/junit/platform
+          curl -fsSL --retry 3 -o /tmp/junit.jar "$repo/$console/1.7.1/$console-1.7.1.jar"
+          digest=e588d4dab5c8898b241c2a25938bf0b933ab77518626f14028cce403df7ce33d
+          echo "$digest  /tmp/junit.jar" | sha256sum -c -
+
+          classes=build/classes/java/main
+          "$JAVA_HOME/bin/javac" -cp "/tmp/junit.jar:$classes" -d /tmp/tests \
+              src/test/java/usace/cc/plugin/hmsrunner/ModelDirectoryTest.java
+          "$JAVA_HOME/bin/java" -jar /tmp/junit.jar -cp "/tmp/tests:$classes" \
+              --select-class usace.cc.plugin.hmsrunner.ModelDirectoryTest \
+              --fail-if-no-tests --disable-ansi-colors --reports-dir /tmp/reports
+          grep -Eq '<testsuite .*tests="[1-9][0-9]+".*skipped="0"' /tmp/reports/TEST-junit-jupiter.xml || {
+              echo "Expected at least ten filesystem tests and no skips" >&2
+              exit 1
+          }
+          TESTS
+
+      - name: Run Muncie offline
+        shell: bash
+        run: |
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          fixture="$PWD/testdata/muncie"
+          cp -R "$fixture/hms" "$tmp/store"
+          output="$tmp/store/Dec2013_output.dss"
+          rm -f -- "$output"
+          docker run --rm --network none \
+            --env-file "$fixture/.env-mnt" \
+            -v "$fixture/mnt-payload:/model/mnt-payload:ro" \
+            -v "$tmp/store:/mount" \
+            "hms-runner:pr-$HMS-prod" 2>&1 | tee "$tmp/run.log"
+          if grep -Fq 'Cannot find proj.db' "$tmp/run.log"; then
+            echo "Missing PROJ database" >&2
+            exit 1
+          fi
+          grep -Fq 'Simulation run completed for ' "$tmp/run.log"
+          test -f "$output"
+          test -s "$output"
