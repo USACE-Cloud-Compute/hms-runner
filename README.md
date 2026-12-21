@@ -176,3 +176,31 @@ because that line is printed before the result is copied back to the store. Anyt
 containing `Cannot find proj.db` is a failure even if the run completes: the compute
 finished without projection data, so the numbers are suspect. Verify a fresh
 `Dec2013_output.dss` in the mounted store after a successful exit.
+
+## Reproduce pull request checks
+
+Open the [pull request workflow](.github/workflows/pull-request.yml). From the
+repository root, start a Linux Bash session with Docker BuildKit for amd64.
+The builds and JUnit download need internet access. No credentials or local
+HMS installation are required.
+
+```sh
+set -eo pipefail
+export HMS=4.13
+```
+
+Run the three `run: |` blocks in order, removing the common YAML indentation
+so the `TESTS` delimiter starts in column one.
+Exit the shell to clean up the temporary store. Repeat in a fresh shell with
+`export HMS=4.14`.
+
+Each matrix job builds the builder and production stages of `Dockerfile.prod`
+using the release toolchain and SDK checksum. It leaves local images tagged
+`hms-runner:pr-<version>-builder` and `hms-runner:pr-<version>-prod`.
+The builder runs all ten `ModelDirectoryTest` cases with JUnit Console.
+Tests requiring external HDF files are outside this check.
+
+The production container runs without network access against a temporary copy
+of the Muncie store. The check requires a successful exit, simulation completion,
+no missing PROJ database diagnostic and a new, nonempty `Dec2013_output.dss`.
+It discards the copy after checking the file. Numerical comparisons are deferred.

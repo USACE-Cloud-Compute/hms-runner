@@ -4,6 +4,9 @@
 
 ### Added
 
+- Pull requests to main build HMS 4.13 and 4.14, run the filesystem tests and
+  verify a fresh DSS output from an offline Muncie simulation for each image.
+
 - Optional payload attributes `mount-dir` and `working-dir` select model and scratch
   directories. Explicitly setting both to the same directory enables in-place
   execution, which can modify source files and produce different results on retry.
