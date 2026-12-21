@@ -1,7 +1,5 @@
 package usace.cc.plugin.hmsrunner.actions;
 
-import java.util.Optional;
-
 import hms.model.Project;
 import usace.cc.plugin.api.Action;
 
@@ -10,21 +8,24 @@ public class ComputeSimulationAction {
     public ComputeSimulationAction(Action a) {
         this.action = a;
     }
-    public void computeAction(){
-        Optional<String> hmsFilePathResult = action.getAttributes().get("project_file");
-        if(!hmsFilePathResult.isPresent()){
-            throw new IllegalArgumentException("Missing project_file for compute_simulation");
+    public void computeAction() {
+        var attributes = action.getAttributes();
+        if (attributes == null || attributes.getAttributes() == null) {
+            throw new IllegalArgumentException("Missing attributes for " + action.getType());
         }
-        Optional<String> simulationName =  action.getAttributes().get("simulation");
-        if(!simulationName.isPresent()){
-            throw new IllegalArgumentException("Missing simulation for compute_simulation");
-        }
-        String hmsFilePath = hmsFilePathResult.get();
-        System.out.println("opening project " + hmsFilePath);
+        String hmsFilePath = attributes.get("project_file")
+                .filter(value -> value instanceof String text && !text.isBlank())
+                .map(String.class::cast)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Missing or invalid project_file for " + action.getType()));
+        String simulation = attributes.get("simulation")
+                .filter(value -> value instanceof String text && !text.isBlank())
+                .map(String.class::cast)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Missing or invalid simulation for " + action.getType()));
         Project project = Project.open(hmsFilePath);
         try {
-            System.out.println("preparing to run Simulation " + simulationName.get());
-            project.computeRun(simulationName.get());
+            project.computeRun(simulation);
             System.out.println("Simulation run completed for " + hmsFilePath);
         } finally {
             project.close();

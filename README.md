@@ -177,10 +177,13 @@ containing `Cannot find proj.db` is a failure even if the run completes: the com
 finished without projection data, so the numbers are suspect. Verify a fresh
 `Dec2013_output.dss` in the mounted store after a successful exit.
 
-## Reproduce pull request checks
+## Reproduce HMS Runner checks
 
-Open the [pull request workflow](.github/workflows/pull-request.yml). From the
-repository root, start a Linux Bash session with Docker BuildKit for amd64.
+The [verification workflow](.github/workflows/pull-request.yml) runs on pull requests
+targeting `main` and on every push to `main`, including merges. It does not publish images.
+
+From the repository root, start a Linux Bash session with Docker BuildKit for amd64
+and a JDK 17 or newer on the host.
 The builds and JUnit download need internet access. No credentials or local
 HMS installation are required.
 
@@ -189,18 +192,26 @@ set -eo pipefail
 export HMS=4.13
 ```
 
-Run the three `run: |` blocks in order, removing the common YAML indentation
+Run the two `run: |` blocks in order, removing the common YAML indentation
 so the `TESTS` delimiter starts in column one.
-Exit the shell to clean up the temporary store. Repeat in a fresh shell with
+Exit the shell to clean up the temporary test files. Repeat in a fresh shell with
 `export HMS=4.14`.
 
 Each matrix job builds the builder and production stages of `Dockerfile.prod`
 using the release toolchain and SDK checksum. It leaves local images tagged
 `hms-runner:pr-<version>-builder` and `hms-runner:pr-<version>-prod`.
-The builder runs all ten `ModelDirectoryTest` cases with JUnit Console.
+JUnit Console runs `ModelDirectoryTest` and `HmsRunnerTest` in the builder.
+These cover filesystem behavior, required attributes, exception mapping and nested timeouts.
 Tests requiring external HDF files are outside this check.
 
 The production container runs without network access against a temporary copy
 of the Muncie store. The check requires a successful exit, simulation completion,
 no missing PROJ database diagnostic and a new, nonempty `Dec2013_output.dss`.
 It discards the copy after checking the file. Numerical comparisons are deferred.
+
+`MuncieContainerTest` runs on the Docker host when the `hms.image` system property
+names a production image. It uses Jackson from the pinned SDK to edit temporary
+payloads. The test verifies the Docker status for an unknown action (2), missing
+input (3), missing model output (1), failed upload (1) and success (0).
+Ordinary Gradle tests skip this integration suite unless the property is set
+in the test JVM.

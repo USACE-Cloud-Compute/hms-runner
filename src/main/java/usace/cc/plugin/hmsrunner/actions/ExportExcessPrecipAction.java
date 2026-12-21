@@ -3,7 +3,6 @@ package usace.cc.plugin.hmsrunner.actions;
 import usace.cc.plugin.api.Action;
 
 import java.util.HashSet;
-import java.util.Optional;
 import java.util.Set;
 
 import hms.model.Project;
@@ -14,23 +13,34 @@ public class ExportExcessPrecipAction {
     public ExportExcessPrecipAction(Action a) {
         action = a;
     }
-    public void computeAction(){
-        //find destination
-        Optional<String> opHmsFilePath = action.getAttributes().get("project_file");
-        if(!opHmsFilePath.isPresent()){
-            System.out.println("could not find the action attribute project_file");
+    public void computeAction() {
+        var attributes = action.getAttributes();
+        if (attributes == null || attributes.getAttributes() == null) {
+            throw new IllegalArgumentException("Missing attributes for " + action.getType());
         }
-        Optional<String> opSimulationName = action.getAttributes().get("simulation_name");
-        if(!opSimulationName.isPresent()){
-            System.out.println("could not find the action attribute simulation_name");
+        String hmsFilePath = attributes.get("project_file")
+                .filter(value -> value instanceof String text && !text.isBlank())
+                .map(String.class::cast)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Missing or invalid project_file for " + action.getType()));
+        String simulation = attributes.get("simulation_name")
+                .filter(value -> value instanceof String text && !text.isBlank())
+                .map(String.class::cast)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Missing or invalid simulation_name for " + action.getType()));
+        String destination = attributes.get("destination_path")
+                .filter(value -> value instanceof String text && !text.isBlank())
+                .map(String.class::cast)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Missing or invalid destination_path for " + action.getType()));
+        Project project = Project.open(hmsFilePath);
+        try {
+            ComputeSpecification spec = project.getComputeSpecification(simulation);
+            Set<SpatialVariableType> variables = new HashSet<>();
+            variables.add(SpatialVariableType.INC_EXCESS);
+            spec.exportSpatialResults(destination, variables);
+        } finally {
+            project.close();
         }
-        String hmsFilePath = opHmsFilePath.get();
-        Project project = Project.open(hmsFilePath);//convert to a payloadattribute on the action
-        ComputeSpecification spec = project.getComputeSpecification(opSimulationName.get());//move to export precip action eventually
-        Optional<String> destination = action.getAttributes().get("destination_path");
-        Set<SpatialVariableType> variables = new HashSet<>();
-        variables.add(SpatialVariableType.INC_EXCESS);//why not allow for this to be parameterized too?
-        spec.exportSpatialResults(destination.get(), variables);
-        project.close();
     }
 }
