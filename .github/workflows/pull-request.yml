@@ -3,6 +3,8 @@ name: HMS Runner checks
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -45,46 +47,37 @@ jobs:
               .
           done
 
-      - name: Run filesystem tests
-        shell: bash
-        run: |
-          docker run --rm -i "hms-runner:pr-$HMS-builder" sh -es <<'TESTS'
-          console=junit-platform-console-standalone
-          repo=https://repo.maven.apache.org/maven2/org/junit/platform
-          curl -fsSL --retry 3 -o /tmp/junit.jar "$repo/$console/1.7.1/$console-1.7.1.jar"
-          digest=e588d4dab5c8898b241c2a25938bf0b933ab77518626f14028cce403df7ce33d
-          echo "$digest  /tmp/junit.jar" | sha256sum -c -
-
-          classes=build/classes/java/main
-          "$JAVA_HOME/bin/javac" -cp "/tmp/junit.jar:$classes" -d /tmp/tests \
-              src/test/java/usace/cc/plugin/hmsrunner/ModelDirectoryTest.java
-          "$JAVA_HOME/bin/java" -jar /tmp/junit.jar -cp "/tmp/tests:$classes" \
-              --select-class usace.cc.plugin.hmsrunner.ModelDirectoryTest \
-              --fail-if-no-tests --disable-ansi-colors --reports-dir /tmp/reports
-          grep -Eq '<testsuite .*tests="[1-9][0-9]+".*skipped="0"' /tmp/reports/TEST-junit-jupiter.xml || {
-              echo "Expected at least ten filesystem tests and no skips" >&2
-              exit 1
-          }
-          TESTS
-
-      - name: Run Muncie offline
+      - name: Run unit and offline Muncie container tests
         shell: bash
         run: |
           tmp=$(mktemp -d)
           trap 'rm -rf -- "$tmp"' EXIT
-          fixture="$PWD/testdata/muncie"
-          cp -R "$fixture/hms" "$tmp/store"
-          output="$tmp/store/Dec2013_output.dss"
-          rm -f -- "$output"
-          docker run --rm --network none \
-            --env-file "$fixture/.env-mnt" \
-            -v "$fixture/mnt-payload:/model/mnt-payload:ro" \
-            -v "$tmp/store:/mount" \
-            "hms-runner:pr-$HMS-prod" 2>&1 | tee "$tmp/run.log"
-          if grep -Fq 'Cannot find proj.db' "$tmp/run.log"; then
-            echo "Missing PROJ database" >&2
-            exit 1
-          fi
-          grep -Fq 'Simulation run completed for ' "$tmp/run.log"
-          test -f "$output"
-          test -s "$output"
+          console=junit-platform-console-standalone
+          repo=https://repo.maven.apache.org/maven2/org/junit/platform
+          curl -fsSL --retry 3 -o "$tmp/junit.jar" "$repo/$console/1.7.1/$console-1.7.1.jar"
+          digest=e588d4dab5c8898b241c2a25938bf0b933ab77518626f14028cce403df7ce33d
+          echo "$digest  $tmp/junit.jar" | sha256sum -c -
+
+          builder="hms-runner:pr-$HMS-builder"
+          docker run --rm --network none -i -v "$tmp/junit.jar:/tmp/junit.jar:ro" "$builder" sh -es <<'TESTS'
+          tests=src/test/java/usace/cc/plugin/hmsrunner
+          set -- build/libs/hms-runner-*.jar
+          test "$#" -eq 1
+          runner=$1
+          "$JAVA_HOME/bin/javac" -proc:none -cp "/tmp/junit.jar:$runner" -d /tmp/tests \
+              "$tests/ModelDirectoryTest.java" "$tests/HmsRunnerTest.java"
+          "$JAVA_HOME/bin/java" -jar /tmp/junit.jar -cp "/tmp/tests:$runner" \
+              --select-class usace.cc.plugin.hmsrunner.ModelDirectoryTest \
+              --select-class usace.cc.plugin.hmsrunner.HmsRunnerTest \
+              --fail-if-no-tests --disable-ansi-colors --reports-dir /tmp/reports
+          grep -Eq '<testsuite .*tests="(1[7-9]|[2-9][0-9]|[1-9][0-9]{2,})".*skipped="0"' /tmp/reports/TEST-junit-jupiter.xml
+          TESTS
+
+          # Run on the host so the test observes Docker's exit status.
+          docker run --rm --network none "$builder" cat /workspaces/deps/cc-java-sdk-all.jar > "$tmp/sdk.jar"
+          javac -proc:none -cp "$tmp/junit.jar:$tmp/sdk.jar" -d "$tmp/tests" \
+              src/test/java/usace/cc/plugin/hmsrunner/MuncieContainerTest.java
+          java -Dhms.image="hms-runner:pr-$HMS-prod" -jar "$tmp/junit.jar" \
+              -cp "$tmp/tests:$tmp/sdk.jar" --select-class usace.cc.plugin.hmsrunner.MuncieContainerTest \
+              --fail-if-no-tests --disable-ansi-colors --reports-dir "$tmp/reports"
+          grep -Eq '<testsuite .*tests="([5-9]|[1-9][0-9]+)".*skipped="0"' "$tmp/reports/TEST-junit-jupiter.xml"

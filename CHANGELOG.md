@@ -2,10 +2,18 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Report runner configuration errors with status 2, input copy failures with
+  status 3 and socket timeouts with status 4. Check the output store before upload.
+- Validate required simulation, forecast and excess precipitation export strings
+  before opening the HMS project. Close the project even if computation fails.
+
 ### Added
 
-- Pull requests to main build HMS 4.13 and 4.14, run the filesystem tests and
-  verify a fresh DSS output from an offline Muncie simulation for each image.
+- Pull requests targeting `main` and pushes to `main` build HMS 4.13 and 4.14,
+  run JUnit filesystem and failure-handling tests, and check Docker exit codes
+  and fresh DSS output with the offline Muncie fixture.
 
 - Optional payload attributes `mount-dir` and `working-dir` select model and scratch
   directories. Explicitly setting both to the same directory enables in-place

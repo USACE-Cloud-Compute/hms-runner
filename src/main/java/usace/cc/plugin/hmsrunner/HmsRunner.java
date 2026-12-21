@@ -12,22 +12,41 @@ import hms.Hms;
 
 public class HmsRunner  {
     public static final String PLUGINNAME = "hmsrunner";
-    /**
-     * @param args the command line arguments
-     */
     public static void main(String[] args) {
-        System.out.println(PLUGINNAME + " says hello.");
-        //check the args are greater than 1
-        PluginManager pm;
         try {
-            pm = PluginManager.getInstance();
-        } catch (InvalidDataStoreException e) {
-            e.printStackTrace();
-            System.out.println("could not find one of the datastores in payload to register.");
-            System.exit(-1);
+            run();
+        } catch (Exception failure) {
+            int code = exitCode(failure);
+            System.err.printf("HMS Runner failed (%s), exit code %d%n",
+                    failure.getClass().getSimpleName(), code);
+            System.exit(code);
             return;
         }
-        //load payload. 
+        // HMS 4.13 exits the JVM with status zero here. Finish cleanup first.
+        Hms.shutdownEngine();
+    }
+
+    static int exitCode(Exception failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.net.SocketTimeoutException) {
+                return 4;
+            }
+        }
+        if (failure instanceof InvalidDataStoreException || failure instanceof IOManager.InvalidDataSourceException
+                || failure instanceof IllegalArgumentException) {
+            return 2;
+        }
+        return failure instanceof InputFailure ? 3 : 1;
+    }
+
+    static final class InputFailure extends Exception {
+        InputFailure(Exception cause) {
+            super(cause);
+        }
+    }
+
+    private static void run() throws Exception {
+        PluginManager pm = PluginManager.getInstance();
         Payload mp = pm.getPayload();
         Optional<String> modelName = mp.getAttributes().get("model-name");
         Optional<String> mountDir = mp.getAttributes().get("mount-dir");
@@ -44,30 +63,35 @@ public class HmsRunner  {
             }
             model.copyMountedFiles();
             for (DataSource input : mp.getInputs()) {
-                mp.copyFileToLocal(input.getName(), "default", model.file(input.getName()).toString());
+                String local = model.file(input.getName()).toString();
+                try {
+                    mp.copyFileToLocal(input.getName(), "default", local);
+                } catch (java.io.IOException | DataStore.DataStoreException e) {
+                    throw new InputFailure(e);
+                }
             }
             model.recordTemplates();
             runActions(pm, mp, model);
             model.verifyOutputs();
             for (DataSource output : mp.getOutputs()) {
+                if (mp.getStoreSession(output.getStoreName()).isEmpty()) {
+                    throw new IllegalArgumentException("Missing output store");
+                }
                 mp.copyFileToRemote(output.getName(), "default", model.file(output.getName()).toString());
             }
-        } catch (Exception e) {
-            e.printStackTrace();
-            System.exit(1);
-            return;
         }
-        // HMS 4.13 exits the JVM with status zero here. Finish cleanup first.
-        Hms.shutdownEngine();
     }
 
     private static void runActions(PluginManager pm, Payload mp, ModelDirectory model) throws Exception {
         for (Action a : mp.getActions()){
+            if (a == null || a.getType() == null) {
+                throw new IllegalArgumentException("Missing action type");
+            }
             // Rewrite only action-local file references. Payload store paths stay unchanged.
             if (a.getAttributes() != null && a.getAttributes().getAttributes() != null) {
                 for (String key : new String[] {"project_file", "destination_path"}) {
                     a.getAttributes().getAttributes().computeIfPresent(key,
-                            (k, value) -> model.localPath((String) value));
+                            (k, value) -> model.localPath(requireString(value, key)));
                 }
             }
             // Placement transfers and CSV destinations use SDK stores rather than local files.
@@ -123,6 +147,13 @@ public class HmsRunner  {
                     throw new IllegalArgumentException("Unknown HMS action: " + a.getType());
             }
         }
+    }
+
+    private static String requireString(Object value, String key) {
+        if (!(value instanceof String) || ((String) value).isBlank()) {
+            throw new IllegalArgumentException("Expected a nonempty string for " + key);
+        }
+        return (String) value;
     }
 
     private static void redirectFiles(DataSource[] files, ModelDirectory model) {
