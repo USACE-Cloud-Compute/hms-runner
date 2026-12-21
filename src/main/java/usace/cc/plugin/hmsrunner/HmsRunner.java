@@ -4,6 +4,7 @@ import usace.cc.plugin.api.*;
 import usace.cc.plugin.api.IOManager.InvalidDataStoreException;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Optional;
@@ -31,13 +32,16 @@ public class HmsRunner  {
         }
         //load payload. 
         Payload mp = pm.getPayload();
-        //get Alternative name
-        Optional<String> modelName = mp.getAttributes().get("model-name");
-        //copy the model to local if not local
-        //hard coded outputdestination is fine in a container
-        String modelOutputDestination = "/model/"+modelName.get()+"/";
-        File dest = new File(modelOutputDestination);
-        deleteDirectory(dest);
+        String modelOutputDestination;
+        try {
+            Optional<String> modelName = mp.getAttributes().get("model-name");
+            Path directory = ModelDirectory.prepare(Path.of("/model"), modelName.orElse(""));
+            modelOutputDestination = directory.toString() + File.separator;
+        } catch (IOException | IllegalArgumentException e) {
+            System.err.println("Cannot prepare model directory: " + e.getMessage());
+            System.exit(1);
+            return;
+        }
         //download the payload to list all input files
         ioManagerToLocal(mp, modelOutputDestination);    
          
@@ -124,14 +128,5 @@ public class HmsRunner  {
                 return;
             } 
         }
-    }
-    private static boolean deleteDirectory(File directoryToBeDeleted) {
-        File[] allContents = directoryToBeDeleted.listFiles();
-        if (allContents != null) {
-            for (File file : allContents) {
-                deleteDirectory(file);
-            }
-        }
-        return directoryToBeDeleted.delete();
     }
 }

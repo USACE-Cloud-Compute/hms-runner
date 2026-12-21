@@ -81,6 +81,13 @@ Deliberately not built, and why:
 
 ## Running the test model against a published image
 
+In builds containing the fix for [#28](https://github.com/USACE-Cloud-Compute/hms-runner/issues/28),
+startup creates `/model/<model-name>` if needed and preserves its existing contents.
+Use a single directory name for `model-name`. The runner rejects symbolic links at that location.
+Use a fresh working copy for each run. Input transfers and HMS actions can still overwrite files,
+and previous outputs can remain in a reused directory. Keep original models separate from the
+working copy, especially when using older images that clear the directory on startup.
+
 The Muncie (White River) example model is committed under `testdata/muncie`, clone the
 project locally and use a published image to run the compute locally. From the
 repository root, in PowerShell:
