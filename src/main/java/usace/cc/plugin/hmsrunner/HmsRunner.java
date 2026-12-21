@@ -3,9 +3,7 @@ package usace.cc.plugin.hmsrunner;
 import usace.cc.plugin.api.*;
 import usace.cc.plugin.api.IOManager.InvalidDataStoreException;
 
-import java.io.File;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Optional;
 
 import usace.cc.plugin.hmsrunner.actions.*;
@@ -31,18 +29,54 @@ public class HmsRunner  {
         }
         //load payload. 
         Payload mp = pm.getPayload();
-        //get Alternative name
         Optional<String> modelName = mp.getAttributes().get("model-name");
-        //copy the model to local if not local
-        //hard coded outputdestination is fine in a container
-        String modelOutputDestination = "/model/"+modelName.get()+"/";
-        File dest = new File(modelOutputDestination);
-        deleteDirectory(dest);
-        //download the payload to list all input files
-        ioManagerToLocal(mp, modelOutputDestination);    
-         
-        //perform all actions
+        Optional<String> mountDir = mp.getAttributes().get("mount-dir");
+        Optional<String> workingDir = mp.getAttributes().get("working-dir");
+        try (ModelDirectory model = new ModelDirectory(Path.of("/model"), modelName.orElse(""),
+                mountDir.orElse(null), workingDir.orElse(null))) {
+            if (model.isInPlace()) {
+                System.err.println("WARNING: running in place. Model files may change and retries may differ.");
+            } else {
+                System.out.println("Running in an isolated working copy.");
+            }
+            for (DataSource output : mp.getOutputs()) {
+                model.declareOutput(output.getName());
+            }
+            model.copyMountedFiles();
+            for (DataSource input : mp.getInputs()) {
+                mp.copyFileToLocal(input.getName(), "default", model.file(input.getName()).toString());
+            }
+            model.recordTemplates();
+            runActions(pm, mp, model);
+            model.verifyOutputs();
+            for (DataSource output : mp.getOutputs()) {
+                mp.copyFileToRemote(output.getName(), "default", model.file(output.getName()).toString());
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+            System.exit(1);
+            return;
+        }
+        // HMS 4.13 exits the JVM with status zero here. Finish cleanup first.
+        Hms.shutdownEngine();
+    }
+
+    private static void runActions(PluginManager pm, Payload mp, ModelDirectory model) throws Exception {
         for (Action a : mp.getActions()){
+            // Rewrite only action-local file references. Payload store paths stay unchanged.
+            if (a.getAttributes() != null && a.getAttributes().getAttributes() != null) {
+                for (String key : new String[] {"project_file", "destination_path"}) {
+                    a.getAttributes().getAttributes().computeIfPresent(key,
+                            (k, value) -> model.localPath((String) value));
+                }
+            }
+            // Placement transfers and CSV destinations use SDK stores rather than local files.
+            if (a.getType().startsWith("dss_to_hdf") || "copy_precip_table".equals(a.getType())) {
+                redirectFiles(a.getInputs(), model);
+                redirectFiles(a.getOutputs(), model);
+            } else if ("dss_to_csv".equals(a.getType())) {
+                redirectFiles(a.getInputs(), model);
+            }
             pm.log.sendMessage(a.getDescription());
             switch(a.getType()){
                 case "compute_forecast":
@@ -55,13 +89,7 @@ public class HmsRunner  {
                     break;
                 case "compute_simulation_all_placements_given_storm":
                     ComputeSimulationAllPlacementsAction csapa = new ComputeSimulationAllPlacementsAction(a);
-                    try {
-                        csapa.computeAction();
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        System.out.println("generic exception computing all placements");
-                        System.exit(-1);
-                    }
+                    csapa.computeAction(model.workingPath());
                     break;
                 case "dss_to_hdf": 
                     DssToHdfAction da = new DssToHdfAction(a);
@@ -92,46 +120,19 @@ public class HmsRunner  {
                     dca.computeAction();
                     break;
                 default:
-                break;
+                    throw new IllegalArgumentException("Unknown HMS action: " + a.getType());
             }
         }
-        //push results to s3.
-        ioManagerToRemote(mp, modelOutputDestination);
+    }
 
-        Hms.shutdownEngine();
-    }
-    public static void ioManagerToLocal(IOManager iomanager, String modelOutputDestination) {
-        for(DataSource i : iomanager.getInputs()){
-            try {
-                File f = new File(modelOutputDestination,i.getName());
-                iomanager.copyFileToLocal(i.getName(), "default", f.getAbsolutePath());
-
-            } catch (Exception e) {
-                System.out.println("failed copying datasource named " + i.getName() + " to local");
-                System.exit(1);
+    private static void redirectFiles(DataSource[] files, ModelDirectory model) {
+        if (files == null) {
+            return;
+        }
+        for (DataSource file : files) {
+            if (file.getPaths() != null) {
+                file.getPaths().replaceAll((key, path) -> model.localPath(path));
             }
         }
-        return;
-    }
-    public static void ioManagerToRemote(IOManager ioManager, String modelOutputDestination){
-        for (DataSource output : ioManager.getOutputs()) { 
-            Path path = Paths.get(modelOutputDestination + output.getName());
-            try {
-                ioManager.copyFileToRemote(output.getName(), "default", path.toString());
-            } catch (Exception e) {
-                e.printStackTrace();
-                System.exit(1);
-                return;
-            } 
-        }
-    }
-    private static boolean deleteDirectory(File directoryToBeDeleted) {
-        File[] allContents = directoryToBeDeleted.listFiles();
-        if (allContents != null) {
-            for (File file : allContents) {
-                deleteDirectory(file);
-            }
-        }
-        return directoryToBeDeleted.delete();
     }
 }

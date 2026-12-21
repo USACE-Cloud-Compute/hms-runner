@@ -79,7 +79,62 @@ Deliberately not built, and why:
 > did, the remaining problem was the relocated heclib native. No HEC-HMS API turned out
 > to have changed.
 
+## Model files and retries
+
+Builds containing the fix for [#28](https://github.com/USACE-Cloud-Compute/hms-runner/issues/28)
+isolate each run by default. Use a single directory name for `model-name`. Two optional
+payload attributes select directories **inside the container**. Docker or the compute
+environment must provide the mount. The runner does not create a volume mount.
+
+| `mount-dir` | `working-dir` | Execution |
+| --- | --- | --- |
+| Omitted | Omitted | Copy `/model/<model-name>` if present into a fresh JVM temporary directory. |
+| Set | Omitted | Copy the named source into a fresh JVM temporary directory. |
+| Omitted | Set | Start with SDK inputs only in a fresh subdirectory of `working-dir`. |
+| Set | Different directory | Copy the source into a fresh subdirectory of `working-dir`. |
+| Set | Same directory | Compute in place, skipping the model copy and cleanup. |
+
+For example, mount Muncie read-only at `/source` and provide writable scratch space
+at `/scratch`. Set these fields in the payload.
+
+```json
+{
+  "attributes": {
+    "model-name": "muncie",
+    "mount-dir": "/source",
+    "working-dir": "/scratch"
+  }
+}
+```
+
+Use absolute, non-root paths. An explicit source must exist. The runner creates a
+missing scratch directory. Nested source and scratch directories are rejected.
+Allow space for the working copy, downloads and results. Isolated runs reject
+symbolic links inside the source tree. Keep project references relative
+inside HMS files. The runner does not rewrite paths embedded in model contents.
+
+**In-place execution can change the source model.** To opt in, mount the model
+writable and explicitly set both attributes to the same directory, such as `/source`.
+The runner resolves equivalent paths and logs a warning. SDK inputs still download
+and can replace existing files. Omit redundant input transfers for files already
+present. Avoid concurrent runs or automatic retries against this directory.
+
+Keep using `/model/<model-name>/...` in action paths. Use relative payload input and
+output names, including nested names such as `data/observations.dss`. Files matching
+declared payload outputs are excluded from the mount copy. If an output needs an
+initial template, also declare it as an input from a separate, unchanged source.
+The runner checks that all payload outputs exist and that templates or prior in-place results
+changed in size or modification time before transferring any of them.
+
+Only declared transfers persist after isolated cleanup. Choose output destinations separate
+from source files. A failed run can leave a previous result in the store. Check the
+exit status before using that result. Multi-file transfers and action-specific
+uploads during placement processing are not transactional.
+
 ## Running the test model against a published image
+
+The older image below predates working copies. Avoid mounting original models
+directly under `/model/<model-name>` with that image. New builds log temporary project paths.
 
 The Muncie (White River) example model is committed under `testdata/muncie`, clone the
 project locally and use a published image to run the compute locally. From the
@@ -119,5 +174,5 @@ Simulation run completed for /model/muncie/WhiteRiver_Muncie.hms
 `Simulation run completed` is the line to check for -- and check the output file too,
 because that line is printed before the result is copied back to the store. Anything
 containing `Cannot find proj.db` is a failure even if the run completes: the compute
-finished without projection data, so the numbers are suspect. The CI smoke test runs
-exactly this model for every leg and asserts both.
+finished without projection data, so the numbers are suspect. Verify a fresh
+`Dec2013_output.dss` in the mounted store after a successful exit.

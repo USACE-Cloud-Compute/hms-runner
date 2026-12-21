@@ -17,7 +17,6 @@ import hec.heclib.dss.DSSErrorMessage;
 import hec.heclib.dss.HecTimeSeries;
 import hec.heclib.util.HecTime;
 import hec.io.TimeSeriesContainer;
-import hms.Hms;
 import hms.model.Project;
 import hms.model.data.SpatialVariableType;
 import hms.model.project.ComputeSpecification;
@@ -39,7 +38,7 @@ public class ComputeSimulationAllPlacementsAction {
     public ComputeSimulationAllPlacementsAction(Action action){
         this.action = action;
     }
-    public void computeAction(){
+    public void computeAction(java.nio.file.Path workingDirectory){
         String eventId = System.getenv("CC_EVENT_IDENTIFIER");
         Integer eventNumber = -1;
         Boolean computeByEventNumber = false;
@@ -117,7 +116,7 @@ public class ComputeSimulationAllPlacementsAction {
             return;
         }
         //get the storm dss file //assumes precip and temp in the same location.
-        String modelOutputDestination = "/model/"+modelName.get()+"/";
+        String modelOutputDestination = workingDirectory.toString() + File.separator;
         //Files.createDirectories(Paths.get(modelOutputDestination));
         DataSource stormCatalog = opStormCatalog.get();
         //stormCatalog.getPaths().put("default", stormCatalog.getPaths().get("storm-catalog-prefix") + "/" + opStormName.get() + ".dss");//not sure if .dss is needed 
@@ -560,7 +559,6 @@ public class ComputeSimulationAllPlacementsAction {
                           
             }
             System.out.println("failed events: " + failedEvents);
-            Hms.shutdownEngine();
             return;
         }
         //create header row //
@@ -623,7 +621,6 @@ public class ComputeSimulationAllPlacementsAction {
         } catch (Exception e1) {
             System.out.println("failed writing timelogs");
         }
-        Hms.shutdownEngine();
         return;
     }
 
